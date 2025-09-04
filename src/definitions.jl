@@ -59,45 +59,9 @@ _to1(::Tuple{Base.OneTo,Vararg{Base.OneTo}}, x) = x
 _to1(::Tuple, x) = copy1(eltype(x), x)
 
 # Abstract FFT Backend
-export AbstractFFTBackend, fft_backend
+export AbstractFFTBackend
 abstract type AbstractFFTBackend end
-struct BackendReference
-    ref::Ref{Union{Missing, AbstractFFTBackend}}
-    BackendReference(val::Union{Missing, AbstractFFTBackend}) = new(Ref{Union{Missing, AbstractFFTBackend}}(val))
-end
-Base.setindex!(ref::BackendReference, val::Union{Missing, AbstractFFTBackend}) = ref.ref[] = val
-Base.setindex!(ref::BackendReference, val::Module) = setindex!(ref, val.backend())
-Base.getindex(ref::BackendReference) = getindex(ref.ref)::Union{Missing, AbstractFFTBackend}
-Base.convert(::Type{BackendReference}, val::AbstractFFTBackend) = BackendReference(val)
-const fft_backend = ScopedValue(BackendReference(missing))
 
-"""
-    set_active_backend!(back::Union{Missing, Module, AbstractFFTBackend})
-
-Set the default FFT plan backend. A module `back` must implement `back.backend()`.
-"""
-function set_active_backend!(back::Union{Missing, AbstractFFTBackend, Module})
-  fft_backend[][] = back
-end
-active_backend() = fft_backend[][]
-function no_backend_error() 
-  error(
-    """
-    No default backend available!
-    Make sure to also "import/using" an FFT backend such as FFTW, FFTA or RustFFT.
-    """
-  )
-end
-
-for f in (:fft, :bfft, :ifft, :fft!, :bfft!, :ifft!, :rfft, :brfft, :irfft)
-    pf = Symbol("plan_", f)
-    @eval begin
-        $f(x::AbstractArray, args...; kws...) = $f(active_backend(), x, args...; kws...)
-        $pf(x::AbstractArray, args...; kws...) = $pf(active_backend(), x, args...; kws...)
-        $f(::Missing, x::AbstractArray, args...; kws...) = no_backend_error()
-        $pf(::Missing, x::AbstractArray, args...; kws...) = no_backend_error()
-    end
-end
 # implementations only need to provide plan_X(x, region)
 # for X in (:fft, :bfft, ...):
 for f in (:fft, :bfft, :ifft, :fft!, :bfft!, :ifft!, :rfft)
@@ -111,16 +75,14 @@ end
 
 """
     plan_ifft(backend, A [, dims]; flags=FFTW.ESTIMATE, timelimit=Inf)
-    plan_ifft(A [, dims]; flags=FFTW.ESTIMATE, timelimit=Inf)
 
 Same as [`plan_fft`](@ref), but produces a plan that performs inverse transforms
-[`ifft`](@ref). Uses active `backend` if no explicit `backend` is provided.
+[`ifft`](@ref).
 """
 plan_ifft
 
 """
     plan_ifft!(backend, A [, dims]; flags=FFTW.ESTIMATE, timelimit=Inf)
-    plan_ifft!(A [, dims]; flags=FFTW.ESTIMATE, timelimit=Inf)
 
 Same as [`plan_ifft`](@ref), but operates in-place on `A`.
 """
@@ -128,7 +90,6 @@ plan_ifft!
 
 """
     plan_bfft!(backend, A [, dims]; flags=FFTW.ESTIMATE, timelimit=Inf)
-    plan_bfft!(A [, dims]; flags=FFTW.ESTIMATE, timelimit=Inf)
 
 Same as [`plan_bfft`](@ref), but operates in-place on `A`.
 """
@@ -136,23 +97,19 @@ plan_bfft!
 
 """
     plan_bfft(backend, A [, dims]; flags=FFTW.ESTIMATE, timelimit=Inf)
-    plan_bfft(A [, dims]; flags=FFTW.ESTIMATE, timelimit=Inf)
 
 Same as [`plan_fft`](@ref), but produces a plan that performs an unnormalized
-backwards transform [`bfft`](@ref). Uses active `backend` if no explicit `backend` is provided.
+backwards transform [`bfft`](@ref).
 """
 plan_bfft
 
 """
     plan_fft(backend, A [, dims]; flags=FFTW.ESTIMATE, timelimit=Inf)
-    plan_fft(A [, dims]; flags=FFTW.ESTIMATE, timelimit=Inf)
 
 Pre-plan an optimized FFT along given dimensions (`dims`) of arrays matching the shape and
 type of `A`.  (The first two arguments have the same meaning as for [`fft`](@ref).)
 Returns an object `P` which represents the linear operator computed by the FFT, and which
 contains all of the information needed to compute `fft(A, dims)` quickly.
-
-Uses active `backend` if no explicit `backend` is provided.
 
 To apply `P` to an array `A`, use `P * A`; in general, the syntax for applying plans is much
 like that of matrices.  (A plan can only be applied to arrays of the same size as the `A`
@@ -180,7 +137,6 @@ plan_fft
 
 """
     plan_fft!(backend A [, dims]; flags=FFTW.ESTIMATE, timelimit=Inf)
-    plan_fft!(A [, dims]; flags=FFTW.ESTIMATE, timelimit=Inf)
 
 Same as [`plan_fft`](@ref), but operates in-place on `A`.
 """
@@ -188,14 +144,12 @@ plan_fft!
 
 """
     rfft(backend, A [, dims])
-    rfft(A [, dims])
 
 Multidimensional FFT of a real array `A`, exploiting the fact that the transform has
 conjugate symmetry in order to save roughly half the computational time and storage costs
 compared with [`fft`](@ref). If `A` has size `(n_1, ..., n_d)`, the result has size
 `(div(n_1,2)+1, ..., n_d)`.
 
-Uses active `backend` if no explicit `backend` is provided.
 
 The optional `dims` argument specifies an iterable subset of one or more dimensions of `A`
 to transform, similar to [`fft`](@ref). Instead of (roughly) halving the first
@@ -205,7 +159,6 @@ rfft
 
 """
     ifft!(backend, A [, dims])
-    ifft!(A [, dims])
 
 Same as [`ifft`](@ref), but operates in-place on `A`.
 """
@@ -213,7 +166,6 @@ ifft!
 
 """
     ifft(backend, A [, dims])
-    ifft(A [, dims])
 
 Multidimensional inverse FFT.
 
@@ -231,7 +183,6 @@ ifft
 
 """
     fft!(backend, A [, dims])
-    fft!(A [, dims])
 
 Same as [`fft`](@ref), but operates in-place on `A`, which must be an array of
 complex floating-point numbers.
@@ -240,7 +191,6 @@ fft!
 
 """
     bfft(backend, A [, dims])
-    bfft(A [, dims])
 
 Similar to [`ifft`](@ref), but computes an unnormalized inverse (backward)
 transform, which must be divided by the product of the sizes of the transformed dimensions
@@ -256,7 +206,6 @@ bfft
 
 """
     bfft!(backend, A [, dims])
-    bfft!(A [, dims])
 
 Same as [`bfft`](@ref), but operates in-place on `A`.
 """
@@ -267,10 +216,6 @@ bfft!
 for f in (:fft, :bfft, :ifft)
     pf = Symbol("plan_", f)
     @eval begin
-        $f(x::AbstractArray{<:Real}, region) = $f(complexfloat(x), region)
-        $pf(x::AbstractArray{<:Real}, region; kws...) = $pf(complexfloat(x), region; kws...)
-        $f(x::AbstractArray{<:Complex{<:Union{Integer,Rational}}}, region) = $f(complexfloat(x), region)
-        $pf(x::AbstractArray{<:Complex{<:Union{Integer,Rational}}}, region; kws...) = $pf(complexfloat(x), region; kws...)
         # These methods run into ambig. if a backend does not specialise T further
         $f(b::AbstractFFTBackend, x::AbstractArray{<:Real}, region) = $f(b, complexfloat(x), region)
         $pf(b::AbstractFFTBackend, x::AbstractArray{<:Real}, region; kws...) = $pf(b, complexfloat(x), region; kws...)
@@ -363,22 +308,21 @@ LinearAlgebra.mul!(y::AbstractArray, p::ScaledPlan, x::AbstractArray) =
 for f in (:brfft, :irfft)
     pf = Symbol("plan_", f)
     @eval begin
-        $f(b::AbstractFFTBackend, x::AbstractArray, d::Integer) = $f(b, x, d, 1:ndims(x))
-        $f(b::AbstractFFTBackend, x::AbstractArray, d::Integer, region) = $pf(b, x, d, region) * x
-        $pf(b::AbstractFFTBackend, x::AbstractArray, d::Integer;kws...) = $pf(b, x, d, 1:ndims(x);kws...)
+        $f(b, x::AbstractArray, d::Integer) = $f(b, x, d, 1:ndims(x))
+        $f(b, x::AbstractArray, d::Integer, region) = $pf(b, x, d, region) * x
+        $pf(b, x::AbstractArray, d::Integer;kws...) = $pf(b, x, d, 1:ndims(x);kws...)
     end
 end
 
 for f in (:brfft, :irfft)
     @eval begin
-        $f(b::AbstractFFTBackend, x::AbstractArray{<:Real}, d::Integer, region) = $f(b, complexfloat(x), d, region)
-        $f(b::AbstractFFTBackend, x::AbstractArray{<:Complex{<:Union{Integer,Rational}}}, d::Integer, region) = $f(b, complexfloat(x), d, region)
+        $f(b, x::AbstractArray{<:Real}, d::Integer, region) = $f(b, complexfloat(x), d, region)
+        $f(b, x::AbstractArray{<:Complex{<:Union{Integer,Rational}}}, d::Integer, region) = $f(b, complexfloat(x), d, region)
     end
 end
 
 """
     irfft(backend, A, d [, dims])
-    irfft(A, d [, dims])
 
 Inverse of [`rfft`](@ref): for a complex array `A`, gives the corresponding real
 array whose FFT yields `A` in the first half. As for [`rfft`](@ref), `dims` is an
@@ -393,7 +337,6 @@ irfft
 
 """
     brfft(backend, A, d [, dims])
-    brfft(A, d [, dims])
 
 Similar to [`irfft`](@ref) but computes an unnormalized inverse transform (similar
 to [`bfft`](@ref)), which must be divided by the product of the sizes of the
