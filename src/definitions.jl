@@ -58,19 +58,23 @@ to1(x::AbstractArray) = _to1(axes(x), x)
 _to1(::Tuple{Base.OneTo,Vararg{Base.OneTo}}, x) = x
 _to1(::Tuple, x) = copy1(eltype(x), x)
 
+# Abstract FFT Backend
+export AbstractFFTBackend
+abstract type AbstractFFTBackend end
+
 # implementations only need to provide plan_X(x, region)
 # for X in (:fft, :bfft, ...):
 for f in (:fft, :bfft, :ifft, :fft!, :bfft!, :ifft!, :rfft)
     pf = Symbol("plan_", f)
     @eval begin
-        $f(x::AbstractArray) = $f(x, 1:ndims(x))
-        $f(x::AbstractArray, region) = (y = to1(x); $pf(y, region) * y)
-        $pf(x::AbstractArray; kws...) = (y = to1(x); $pf(y, 1:ndims(y); kws...))
+        $f(b::AbstractFFTBackend, x::AbstractArray) = $f(b, x, 1:ndims(x))
+        $f(b::AbstractFFTBackend, x::AbstractArray, region) = (y = to1(x); $pf(b, y, region) * y)
+        $pf(b::AbstractFFTBackend, x::AbstractArray; kws...) = (y = to1(x); $pf(b, y, 1:ndims(y); kws...))
     end
 end
 
 """
-    plan_ifft(A [, dims]; flags=FFTW.ESTIMATE, timelimit=Inf)
+    plan_ifft(backend, A [, dims]; flags=FFTW.ESTIMATE, timelimit=Inf)
 
 Same as [`plan_fft`](@ref), but produces a plan that performs inverse transforms
 [`ifft`](@ref).
@@ -78,21 +82,21 @@ Same as [`plan_fft`](@ref), but produces a plan that performs inverse transforms
 plan_ifft
 
 """
-    plan_ifft!(A [, dims]; flags=FFTW.ESTIMATE, timelimit=Inf)
+    plan_ifft!(backend, A [, dims]; flags=FFTW.ESTIMATE, timelimit=Inf)
 
 Same as [`plan_ifft`](@ref), but operates in-place on `A`.
 """
 plan_ifft!
 
 """
-    plan_bfft!(A [, dims]; flags=FFTW.ESTIMATE, timelimit=Inf)
+    plan_bfft!(backend, A [, dims]; flags=FFTW.ESTIMATE, timelimit=Inf)
 
 Same as [`plan_bfft`](@ref), but operates in-place on `A`.
 """
 plan_bfft!
 
 """
-    plan_bfft(A [, dims]; flags=FFTW.ESTIMATE, timelimit=Inf)
+    plan_bfft(backend, A [, dims]; flags=FFTW.ESTIMATE, timelimit=Inf)
 
 Same as [`plan_fft`](@ref), but produces a plan that performs an unnormalized
 backwards transform [`bfft`](@ref).
@@ -100,7 +104,7 @@ backwards transform [`bfft`](@ref).
 plan_bfft
 
 """
-    plan_fft(A [, dims]; flags=FFTW.ESTIMATE, timelimit=Inf)
+    plan_fft(backend, A [, dims]; flags=FFTW.ESTIMATE, timelimit=Inf)
 
 Pre-plan an optimized FFT along given dimensions (`dims`) of arrays matching the shape and
 type of `A`.  (The first two arguments have the same meaning as for [`fft`](@ref).)
@@ -132,19 +136,20 @@ plans that perform the equivalent of the inverse transforms [`ifft`](@ref) and s
 plan_fft
 
 """
-    plan_fft!(A [, dims]; flags=FFTW.ESTIMATE, timelimit=Inf)
+    plan_fft!(backend A [, dims]; flags=FFTW.ESTIMATE, timelimit=Inf)
 
 Same as [`plan_fft`](@ref), but operates in-place on `A`.
 """
 plan_fft!
 
 """
-    rfft(A [, dims])
+    rfft(backend, A [, dims])
 
 Multidimensional FFT of a real array `A`, exploiting the fact that the transform has
 conjugate symmetry in order to save roughly half the computational time and storage costs
 compared with [`fft`](@ref). If `A` has size `(n_1, ..., n_d)`, the result has size
 `(div(n_1,2)+1, ..., n_d)`.
+
 
 The optional `dims` argument specifies an iterable subset of one or more dimensions of `A`
 to transform, similar to [`fft`](@ref). Instead of (roughly) halving the first
@@ -153,14 +158,14 @@ dimension of `A` in the result, the `dims[1]` dimension is (roughly) halved in t
 rfft
 
 """
-    ifft!(A [, dims])
+    ifft!(backend, A [, dims])
 
 Same as [`ifft`](@ref), but operates in-place on `A`.
 """
 ifft!
 
 """
-    ifft(A [, dims])
+    ifft(backend, A [, dims])
 
 Multidimensional inverse FFT.
 
@@ -177,7 +182,7 @@ A multidimensional inverse FFT simply performs this operation along each transfo
 ifft
 
 """
-    fft!(A [, dims])
+    fft!(backend, A [, dims])
 
 Same as [`fft`](@ref), but operates in-place on `A`, which must be an array of
 complex floating-point numbers.
@@ -185,7 +190,7 @@ complex floating-point numbers.
 fft!
 
 """
-    bfft(A [, dims])
+    bfft(backend, A [, dims])
 
 Similar to [`ifft`](@ref), but computes an unnormalized inverse (backward)
 transform, which must be divided by the product of the sizes of the transformed dimensions
@@ -200,7 +205,7 @@ computational steps elsewhere.)
 bfft
 
 """
-    bfft!(A [, dims])
+    bfft!(backend, A [, dims])
 
 Same as [`bfft`](@ref), but operates in-place on `A`.
 """
@@ -211,14 +216,15 @@ bfft!
 for f in (:fft, :bfft, :ifft)
     pf = Symbol("plan_", f)
     @eval begin
-        $f(x::AbstractArray{<:Real}, region) = $f(complexfloat(x), region)
-        $pf(x::AbstractArray{<:Real}, region; kws...) = $pf(complexfloat(x), region; kws...)
-        $f(x::AbstractArray{<:Complex{<:Union{Integer,Rational}}}, region) = $f(complexfloat(x), region)
-        $pf(x::AbstractArray{<:Complex{<:Union{Integer,Rational}}}, region; kws...) = $pf(complexfloat(x), region; kws...)
+        # These methods run into ambig. if a backend does not specialise T further
+        $f(b::AbstractFFTBackend, x::AbstractArray{<:Real}, region) = $f(b, complexfloat(x), region)
+        $pf(b::AbstractFFTBackend, x::AbstractArray{<:Real}, region; kws...) = $pf(b, complexfloat(x), region; kws...)
+        $f(b::AbstractFFTBackend, x::AbstractArray{<:Complex{<:Union{Integer,Rational}}}, region) = $f(b, complexfloat(x), region)
+        $pf(b::AbstractFFTBackend, x::AbstractArray{<:Complex{<:Union{Integer,Rational}}}, region; kws...) = $pf(b, complexfloat(x), region; kws...)
     end
 end
-rfft(x::AbstractArray{<:Union{Integer,Rational}}, region=1:ndims(x)) = rfft(realfloat(x), region)
-plan_rfft(x::AbstractArray, region; kws...) = plan_rfft(realfloat(x), region; kws...)
+rfft(b::AbstractFFTBackend, x::AbstractArray{<:Union{Integer,Rational}}, region=1:ndims(x)) = rfft(b, realfloat(x), region)
+plan_rfft(b::AbstractFFTBackend, x::AbstractArray, region; kws...) = plan_rfft(b, realfloat(x), region; kws...)
 
 # only require implementation to provide *(::Plan{T}, ::Array{T})
 *(p::Plan{T}, x::AbstractArray) where {T} = p * copy1(T, x)
@@ -279,10 +285,10 @@ summary(p::ScaledPlan) = string(p.scale, " * ", summary(p.p))
 end
 normalization(X, region) = normalization(real(eltype(X)), size(X), region)
 
-plan_ifft(x::AbstractArray, region; kws...) =
-    ScaledPlan(plan_bfft(x, region; kws...), normalization(x, region))
-plan_ifft!(x::AbstractArray, region; kws...) =
-    ScaledPlan(plan_bfft!(x, region; kws...), normalization(x, region))
+plan_ifft(b::AbstractFFTBackend, x::AbstractArray, region; kws...) =
+    ScaledPlan(plan_bfft(b, x, region; kws...), normalization(x, region))
+plan_ifft!(b::AbstractFFTBackend, x::AbstractArray, region; kws...) =
+    ScaledPlan(plan_bfft!(b, x, region; kws...), normalization(x, region))
 
 plan_inv(p::ScaledPlan) = ScaledPlan(plan_inv(p.p), inv(p.scale))
 # Don't cache inverse of scaled plan (only inverse of inner plan)
@@ -302,21 +308,21 @@ LinearAlgebra.mul!(y::AbstractArray, p::ScaledPlan, x::AbstractArray) =
 for f in (:brfft, :irfft)
     pf = Symbol("plan_", f)
     @eval begin
-        $f(x::AbstractArray, d::Integer) = $f(x, d, 1:ndims(x))
-        $f(x::AbstractArray, d::Integer, region) = $pf(x, d, region) * x
-        $pf(x::AbstractArray, d::Integer;kws...) = $pf(x, d, 1:ndims(x);kws...)
+        $f(b, x::AbstractArray, d::Integer) = $f(b, x, d, 1:ndims(x))
+        $f(b, x::AbstractArray, d::Integer, region) = $pf(b, x, d, region) * x
+        $pf(b, x::AbstractArray, d::Integer;kws...) = $pf(b, x, d, 1:ndims(x);kws...)
     end
 end
 
 for f in (:brfft, :irfft)
     @eval begin
-        $f(x::AbstractArray{<:Real}, d::Integer, region) = $f(complexfloat(x), d, region)
-        $f(x::AbstractArray{<:Complex{<:Union{Integer,Rational}}}, d::Integer, region) = $f(complexfloat(x), d, region)
+        $f(b, x::AbstractArray{<:Real}, d::Integer, region) = $f(b, complexfloat(x), d, region)
+        $f(b, x::AbstractArray{<:Complex{<:Union{Integer,Rational}}}, d::Integer, region) = $f(b, complexfloat(x), d, region)
     end
 end
 
 """
-    irfft(A, d [, dims])
+    irfft(backend, A, d [, dims])
 
 Inverse of [`rfft`](@ref): for a complex array `A`, gives the corresponding real
 array whose FFT yields `A` in the first half. As for [`rfft`](@ref), `dims` is an
@@ -330,7 +336,7 @@ transformed real array.)
 irfft
 
 """
-    brfft(A, d [, dims])
+    brfft(backend, A, d [, dims])
 
 Similar to [`irfft`](@ref) but computes an unnormalized inverse transform (similar
 to [`bfft`](@ref)), which must be divided by the product of the sizes of the
@@ -351,11 +357,12 @@ function brfft_output_size(sz::Dims{N}, d::Integer, region) where {N}
     return ntuple(i -> i == d1 ? d : sz[i], Val(N))
 end
 
-plan_irfft(x::AbstractArray{Complex{T}}, d::Integer, region; kws...) where {T} =
-    ScaledPlan(plan_brfft(x, d, region; kws...),
+plan_irfft(b::AbstractFFTBackend, x::AbstractArray{Complex{T}}, d::Integer, region; kws...) where {T} =
+    ScaledPlan(plan_brfft(b, x, d, region; kws...),
                normalization(T, brfft_output_size(x, d, region), region))
 
 """
+    plan_irfft(backend, A, d [, dims]; flags=FFTW.ESTIMATE, timelimit=Inf)
     plan_irfft(A, d [, dims]; flags=FFTW.ESTIMATE, timelimit=Inf)
 
 Pre-plan an optimized inverse real-input FFT, similar to [`plan_rfft`](@ref)
@@ -543,6 +550,7 @@ fftshift(x::Frequencies) = (x.n_nonnegative-x.n:x.n_nonnegative-1)*x.multiplier
 ##############################################################################
 
 """
+    fft(backend, A [, dims])
     fft(A [, dims])
 
 Performs a multidimensional FFT of the array `A`. The optional `dims` argument specifies an
@@ -570,6 +578,7 @@ A multidimensional FFT simply performs this operation along each transformed dim
 fft
 
 """
+    plan_rfft(backend, A [, dims]; flags=FFTW.ESTIMATE, timelimit=Inf)
     plan_rfft(A [, dims]; flags=FFTW.ESTIMATE, timelimit=Inf)
 
 Pre-plan an optimized real-input FFT, similar to [`plan_fft`](@ref) except for
@@ -579,6 +588,7 @@ size of the transformed result, are the same as for [`rfft`](@ref).
 plan_rfft
 
 """
+    plan_brfft(backend, A, d [, dims]; flags=FFTW.ESTIMATE, timelimit=Inf)
     plan_brfft(A, d [, dims]; flags=FFTW.ESTIMATE, timelimit=Inf)
 
 Pre-plan an optimized real-input unnormalized transform, similar to
